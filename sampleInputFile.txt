@@ -1,0 +1,1 @@
+<namespace_name>---<node_name>---<pod_name>
