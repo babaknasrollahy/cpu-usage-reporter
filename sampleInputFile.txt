@@ -1,1 +1,1 @@
-<namespace_name>---<node_name>---<pod_name>
+<namespace_name>---<deployment_name>

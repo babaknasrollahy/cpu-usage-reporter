@@ -10,7 +10,6 @@ import (
 	"podUsageReporter/pkg/model"
 	"podUsageReporter/pkg/userInput"
 	"sort"
-	// "strconv"
 	"text/template"
 )
 
@@ -18,25 +17,18 @@ import (
 
 func main(){
 	// Getting file name form user
-	inputFileName, outputFileName, err := userInput.GetFileName()
+	inputFileName, outputFileName, promAddress, err := userInput.ParseFlangs()
 	if err != nil{
-		fmt.Println("Error input user data :\n",err)
-		return
+		panic(err)
 	}
 	// -------------------------
 	var querys model.QueriesList
 	querys = append(querys,
-		 model.Queries{Label: "Avg" , Query: `sum(rate(container_cpu_usage_seconds_total{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", image!="", container!=""}[24h])) by (container)`} ,
-		 model.Queries{Label: "Max" , Query: `max_over_time(rate(container_cpu_usage_seconds_total{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", image!="", container!=""}[1m])[24h:])`} ,
-		 model.Queries{Label: "Request" , Query: `sum(kube_pod_container_resource_requests{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", resource="cpu"}) by (container)`} ,
-		 model.Queries{Label: "Limit" , Query: `sum(kube_pod_container_resource_limits{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", resource="cpu"}) by (container)`} ,
+		 model.Queries{Label: "Avg" , Query: `sum(rate(container_cpu_usage_seconds_total{namespace="{{ .DeploymentNamespace }}", pod=~"{{ .DeploymentName }}-.*", image!="", container!=""}[24h])) by (pod, node)`} ,
+		 model.Queries{Label: "Max" , Query: `sum by (pod, node)(max_over_time(sum by (pod, container)(rate(container_cpu_usage_seconds_total{namespace="{{ .DeploymentNamespace }}",pod=~"{{ .DeploymentName }}-.*",image!="",container!=""}[1m]))[24h:]))`} ,
+		 model.Queries{Label: "Request" , Query: `sum(kube_pod_container_resource_requests{namespace="{{ .DeploymentNamespace }}", pod=~"{{ .DeploymentName }}-.*", resource="cpu"}) by (pod, node)`} ,
+		 model.Queries{Label: "Limit" , Query: `sum(kube_pod_container_resource_limits{namespace="{{ .DeploymentNamespace }}", pod=~"{{ .DeploymentName }}-.*", resource="cpu"}) by (pod, node)`} ,
     )
-	// querys := queries{ Label:
-	// 	`sum(rate(container_cpu_usage_seconds_total{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", image!="", container!=""}[24h])) by (container)`,
-	// 	`max_over_time(rate(container_cpu_usage_seconds_total{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", image!="", container!=""}[1m])[24h:])`,
-	// 	`sum(kube_pod_container_resource_requests{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", resource="cpu"}) by (container)`,
-	// 	`sum(kube_pod_container_resource_limits{namespace="{{ .PodNamespace }}", pod="{{ .PodName }}", resource="cpu"}) by (container)`,
-	// 	}
 
 	// Reading The content of pods file
 	lines , err := file.ReadFile(inputFileName)
@@ -54,12 +46,18 @@ func main(){
 
 
 	// Creating Respose List
-	responseList , err := requestAndGetData(&dataList , &querys)
+	tempVal , err:= requestAndGetData(&dataList , &querys, promAddress)
 	if err != nil {
-		fmt.Println("Error in CreatingPrometheusReport . " , err)
+		fmt.Println("Errro in requestAndGetData :\n" , err)
 		return
 	}
-	// ---------------------
+	var responseList model.PrometheusResponseList
+	for	_, v := range tempVal.PodData {
+		responseList = append(responseList, v)
+		
+	}
+
+	// -----------------------
 
 
 	// Sorting the response list base on node name 
@@ -78,7 +76,8 @@ func main(){
 	// ------------------------
 
 
-	// test, _:= model.CreateNodeBaseReport(responseList)
+
+	// Create NodeBase Report
 	var nodeBaseObj model.NodeBaseReportList
 	nodeBaseObj.CreateNodeBaseReport(responseList)
 	file.CreateNodeBaseCsvFile("node_base_"+outputFileName , &nodeBaseObj)
@@ -86,77 +85,106 @@ func main(){
 		fmt.Println("Error in creating node base csv :\n", err)
 		return
 	}
+	// ----------------------
 
-	// 
+
+	// Create DeploymentBase Report
 	var depBaseObj model.DeploymentBaseReportList
 	depBaseObj.CreateDeployemntBaseReport(responseList)
 	file.CreateDepBaseCsvFile("deployment_base_"+ outputFileName, &depBaseObj)
+	//-----------------------------
+
+
 	fmt.Println("\nResult created successfully :)")
 	return
 
 }
 
 
-
-
-
-
-func requestAndGetData(d *model.InitDataList , qu *model.QueriesList) (model.PrometheusResponseList , error){
-
-	var responseList model.PrometheusResponseList
-	for _, podData := range *d {
-		var status string = "."
-		var promData model.PrometheusResponse
-		promData.PodName = podData.PodName
-		promData.PodNamespace = podData.PodNamespace
-		promData.NodeName = podData.NodeName
-		promData.Value = map[string]string{}
-		for _, q := range *qu {
-			tempStruct := struct {
-				Status string `json:"status"`
-				Data   struct {
-					ResultType string `json:"resultType"`
-					Result     []struct {
+func requestAndGetData(d *model.InitDataList , qu *model.QueriesList, promAddress string) (model.PodBaseReport , error){
+	var responseMap model.PodBaseReport
+	responseMap.PodData = map[string]model.PrometheusResponse{}
+	tempStruct := struct {
+		Status string `json:"status"`
+		Data   struct {
+				ResultType string `json:"resultType"`
+				Result     []struct {
 						Metric map[string]string `json:"metric"`
 						Value  []interface{}     `json:"value"`
-					} `json:"result"`
-				} `json:"data"`
-			}{}
-
+				} `json:"result"`
+		} `json:"data"`
+	}{}
+	for _, podData := range *d {
+		fmt.Print("\n*")
+		for _, q := range *qu {
 			temp , err := template.New("query").Parse(q.Query)
 			if err != nil {
-				fmt.Println("Error in parse query !!\n" , err)
-				return nil,  err
+					fmt.Println("Error in parse query !!\n" , err)
+					return model.PodBaseReport{},  err
 			}
+			// Creating URL
 			var result bytes.Buffer
 			temp.Execute(&result , podData)
-			baseUrl := "<your_prometheus_url>/api/v1/query"
+			baseUrl := promAddress + "/api/v1/query"
 			params := url.Values{}
 			params.Add("query", result.String())
 			finalUrl := baseUrl + "?" + params.Encode()
 			resp, err := http.Get(finalUrl)
 			if err != nil {
-				fmt.Println("Error in sending request: \n" , err, "\nDebuging: url of request:\n", finalUrl)
-				continue
+					fmt.Println("Error in sending request: \n" , err, "\nDebuging: url of request:\n", finalUrl)
+					
 			}
-			defer resp.Body.Close()
-			
-			if err := json.NewDecoder(resp.Body).Decode(&tempStruct) ; err != nil {
-				fmt.Println("Error in decoding json\n" , err, "\nDebuging: url of request:\n", finalUrl)
-				continue
-			}
-			if len(tempStruct.Data.Result) != 0 {
-			promData.Value[q.Label] = tempStruct.Data.Result[0].Value[1].(string)
-			} else {
-				promData.Value[q.Label] = "None"
-				status = "!"
+			// --------------
 
+			defer resp.Body.Close()
+			// Decoding json
+			if err := json.NewDecoder(resp.Body).Decode(&tempStruct) ; err != nil {
+					fmt.Println("Error in decoding json\n" , err, "\nDebuging: url of request:\n", finalUrl)
+					
 			}
-	
-		
+			//--------------
+
+			// Check for zero data in a query and return error 
+			if len(tempStruct.Data.Result) == 0 {
+				fmt.Printf("\n!! %s %s-%s", q.Label, podData.DeploymentName,podData.DeploymentNamespace)
+				continue
+			}
+			//------------------------------------------------
+
+			fmt.Print("\n#")
+			// Handiling json data and create our struct
+			if q.Label == "Avg" {
+				for _, v := range tempStruct.Data.Result {
+					val:= responseMap.PodData[v.Metric["pod"]]
+					val.PodName = v.Metric["pod"]
+					val.NodeName = v.Metric["node"]
+					val.PodNamespace = podData.DeploymentNamespace
+					if val.Value == nil {
+						val.Value = map[string]string{}
+					}
+					val.Value[q.Label] = v.Value[1].(string)
+					responseMap.PodData[v.Metric["pod"]] = val
+					fmt.Print(".")
+				}
+
+			} else {
+				for _, v := range tempStruct.Data.Result {
+					val:= responseMap.PodData[v.Metric["pod"]]
+					if val.Value == nil {
+						val.PodName = v.Metric["pod"]
+						val.NodeName = v.Metric["node"]
+						val.PodNamespace = podData.DeploymentNamespace
+						val.Value = map[string]string{}
+					}
+					val.Value[q.Label] = v.Value[1].(string)
+					responseMap.PodData[v.Metric["pod"]] = val
+					fmt.Print(".")
+				}
+				
+			}
+			//----------------------------------------------
 		}
-		responseList = append(responseList, promData)
-		fmt.Print(status)
+		
 	}
-	return responseList , nil
+	return responseMap , nil
 }

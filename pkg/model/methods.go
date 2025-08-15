@@ -10,9 +10,8 @@ func (i *InitDataList) CreateInitData(lines *[]string) {
 	for _, line := range *lines {
 		tmp := strings.Split(line, "---")
 		*i = append(*i, InitData{
-			PodNamespace: tmp[0],
-			NodeName:     tmp[1],
-			PodName:      tmp[2],
+			DeploymentNamespace: tmp[0],
+			DeploymentName:      tmp[1],
 		},
 		)
 	}
@@ -153,11 +152,9 @@ func (dpList *DeploymentBaseReportList) CreateDeployemntBaseReport(promData Prom
 
 func deploymentNameFixer(pname string) string {
 	name := strings.Split(pname, "-")
-	if len(name) == 3 {
-	
-	} else if len(name) == 4 {
+	if len(name) == 4 {
 		name = name[:len(name)-1]
-	} else if len(name) <= 5 {
+	} else if len(name) >= 5 {
 		name = name[:len(name)-2]
 	}
 	dname := strings.Join(name, "-")

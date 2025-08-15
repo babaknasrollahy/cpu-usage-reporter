@@ -45,8 +45,10 @@ func CreatePodBaseCsvFile(f string , list *model.PrometheusResponseList) error {
 			err = fmt.Errorf("%w" , err)
 			return err
 		}
-
 	}
+	lineCount := len(*list) +1 
+	sumLine := fmt.Sprintf("SUM,_,_,=SUM(D2:D%d),=SUM(E2:E%d),=SUM(F2:F%d),=SUM(G2:G%d)" , lineCount, lineCount, lineCount , lineCount)
+	file.WriteString(sumLine)
 	return nil
 }
 
@@ -71,6 +73,9 @@ func CreateNodeBaseCsvFile(f  string , d *model.NodeBaseReportList) error {
 			return err
 		}
 	}
+	lineCount := len(*d) + 1 
+	sumLine := fmt.Sprintf("SUM,=SUM(B2:B%d),=SUM(C2:C%d),=SUM(D2:D%d),=SUM(E2:E%d)" , lineCount, lineCount, lineCount , lineCount)
+	file.WriteString(sumLine)
 	return nil
 	
 }
@@ -97,6 +102,9 @@ func CreateDepBaseCsvFile(f  string , d *model.DeploymentBaseReportList) error {
 			return err
 		}
 	}
+	lineCount := len(*d) +1 
+	sumLine := fmt.Sprintf("SUM,=SUM(B2:B%d),=SUM(C2:C%d),=SUM(D2:D%d),=SUM(E2:E%d)" , lineCount, lineCount, lineCount , lineCount)
+	file.WriteString(sumLine)
 	return nil
 	
 }
